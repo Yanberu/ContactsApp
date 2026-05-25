@@ -1,0 +1,292 @@
+﻿@{
+    ViewData["Title"] = "Контакты";
+}
+<h2>Контакты</h2>
+
+<div class="row mb-3">
+    <div class="col-md-4">
+        <input type="text" id="searchInput" class="form-control" placeholder="Поиск по имени или телефону...">
+    </div>
+    <div class="col-md-2">
+        <select id="pageSizeSelect" class="form-select">
+            <option value="10">10 записей</option>
+            <option value="25">25 записей</option>
+            <option value="50">50 записей</option>
+        </select>
+    </div>
+    <div class="col-md-2">
+        <button id="addBtn" class="btn btn-primary">+ Добавить</button>
+    </div>
+</div>
+
+<div id="contactsTableContainer">
+    <table class="table table-bordered">
+        <thead>
+            <tr><th>Имя</th><th>Телефон</th><th>Должность</th><th>Дата рождения</th><th>Действия</th></tr>
+        </thead>
+        <tbody id="contactsTableBody">
+            <tr><td colspan="5" class="text-center">Загрузка...</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<div id="paginationContainer" class="d-flex justify-content-between align-items-center mt-3">
+    <div>Показано <span id="itemStart">0</span> - <span id="itemEnd">0</span> из <span id="totalCount">0</span></div>
+    <nav>
+        <ul class="pagination" id="pagination"></ul>
+    </nav>
+</div>
+
+<!-- Модальное окно -->
+<div class="modal fade" id="contactModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content" id="modalContent"></div>
+    </div>
+</div>
+
+@section Scripts {
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/toastr.js/latest/toastr.min.css">
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/toastr.js/latest/toastr.min.js"></script>
+    <script>
+        toastr.options = {
+            closeButton: true,
+            progressBar: true,
+            positionClass: "toast-top-right",
+            timeOut: 3000
+        };
+
+        let currentPage = 1;
+        let pageSize = 10;
+        let searchTerm = '';
+        let currentModal = null;
+
+        function loadContacts() {
+            let url = `/api/contacts?page=${currentPage}&pageSize=${pageSize}`;
+            if (searchTerm) url += `&search=${encodeURIComponent(searchTerm)}`;
+            $('#contactsTableBody').html('<tr><td colspan="5" class="text-center">Загрузка...</td></tr>');
+            $.get(url)
+                .done(data => {
+                    renderTable(data.items);
+                    renderPagination(data);
+                    updateInfo(data);
+                })
+                .fail(() => toastr.error('Не удалось загрузить контакты'));
+        }
+
+        function renderTable(contacts) {
+            if (!contacts.length) {
+                $('#contactsTableBody').html('<tr><td colspan="5" class="text-center">Нет контактов</td></tr>');
+                return;
+            }
+            let rows = '';
+            contacts.forEach(c => {
+                rows += `<tr data-id="${c.id}">
+                    <td>${escapeHtml(c.name)}</td>
+                    <td>${escapeHtml(c.mobilePhone)}</td>
+                    <td>${escapeHtml(c.jobTitle || '')}</td>
+                    <td>${c.birthDate ? new Date(c.birthDate).toLocaleDateString() : ''}</td>
+                    <td>
+                        <button class="btn btn-sm btn-warning editBtn">✏️</button>
+                        <button class="btn btn-sm btn-danger deleteBtn">🗑️</button>
+                    </td>
+                </tr>`;
+            });
+            $('#contactsTableBody').html(rows);
+        }
+
+        function renderPagination(data) {
+            let pages = '';
+            if (data.hasPreviousPage) pages += `<li class="page-item"><a class="page-link" href="#" data-page="${data.pageIndex-1}">←</a></li>`;
+            else pages += `<li class="page-item disabled"><span class="page-link">←</span></li>`;
+            for (let i = 1; i <= data.totalPages; i++) {
+                let active = i === data.pageIndex ? 'active' : '';
+                pages += `<li class="page-item ${active}"><a class="page-link" href="#" data-page="${i}">${i}</a></li>`;
+            }
+            if (data.hasNextPage) pages += `<li class="page-item"><a class="page-link" href="#" data-page="${data.pageIndex+1}">→</a></li>`;
+            else pages += `<li class="page-item disabled"><span class="page-link">→</span></li>`;
+            $('#pagination').html(pages);
+        }
+
+        function updateInfo(data) {
+            let start = (data.pageIndex-1) * data.pageSize + 1;
+            let end = Math.min(start + data.pageSize - 1, data.totalCount);
+            $('#itemStart').text(data.totalCount === 0 ? 0 : start);
+            $('#itemEnd').text(end);
+            $('#totalCount').text(data.totalCount);
+        }
+
+        function openForm(id) {
+            if (id) {
+                $.get(`/api/contacts/${id}`)
+                    .done(contact => showModal(contact))
+                    .fail(() => toastr.error('Не удалось загрузить данные контакта'));
+            } else {
+                showModal({ id:0, name:'', mobilePhone:'', jobTitle:'', birthDate:null });
+            }
+        }
+
+        function showModal(contact) {
+            let html = `
+                <form id="contactForm">
+                    <input type="hidden" id="Id" value="${contact.id}" />
+                    <div class="modal-header">
+                        <h5 class="modal-title">${contact.id ? 'Редактирование' : 'Новый контакт'}</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label class="form-label">Имя *</label>
+                            <input type="text" id="Name" class="form-control" value="${escapeHtml(contact.name)}">
+                            <span id="error_Name" class="text-danger small"></span>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Телефон *</label>
+                            <input type="text" id="MobilePhone" class="form-control" value="${escapeHtml(contact.mobilePhone)}">
+                            <span id="error_MobilePhone" class="text-danger small"></span>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Должность</label>
+                            <input type="text" id="JobTitle" class="form-control" value="${escapeHtml(contact.jobTitle || '')}">
+                            <span id="error_JobTitle" class="text-danger small"></span>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Дата рождения</label>
+                            <input type="date" id="BirthDate" class="form-control" value="${contact.birthDate ? contact.birthDate.split('T')[0] : ''}">
+                            <span id="error_BirthDate" class="text-danger small"></span>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                        <button type="submit" class="btn btn-primary">Сохранить</button>
+                    </div>
+                </form>
+            `;
+            $('#modalContent').html(html);
+            currentModal = new bootstrap.Modal(document.getElementById('contactModal'));
+            currentModal.show();
+
+            $('#contactForm').on('submit', function(e) {
+                e.preventDefault();
+                // Очистить старые ошибки
+                $('[id^="error_"]').text('');
+                const formData = {
+                    id: parseInt($('#Id').val()),
+                    name: $('#Name').val().trim(),
+                    mobilePhone: $('#MobilePhone').val().trim(),
+                    jobTitle: $('#JobTitle').val().trim(),
+                    birthDate: $('#BirthDate').val() || null
+                };
+                // Клиентская валидация (быстрая)
+                if (!validateClient(formData)) return;
+
+                let method = formData.id === 0 ? 'POST' : 'PUT';
+                let url = formData.id === 0 ? '/api/contacts' : `/api/contacts/${formData.id}`;
+                $.ajax({
+                    url: url,
+                    type: method,
+                    contentType: 'application/json',
+                    data: JSON.stringify(formData),
+                    success: function() {
+                        toastr.success('Контакт сохранён');
+                        currentModal.hide();
+                        currentPage = 1;
+                        loadContacts();
+                    },
+                    error: function(xhr) {
+                        if (xhr.status === 400 && xhr.responseJSON && xhr.responseJSON.errors) {
+                            // Показываем ошибки валидации под полями
+                            const errors = xhr.responseJSON.errors;
+                            for (let key in errors) {
+                                let fieldName = key; // "Name", "MobilePhone", "JobTitle", "BirthDate"
+                                let errorSpan = $('#error_' + fieldName);
+                                if (errorSpan.length) {
+                                    errorSpan.text(errors[key].join(', '));
+                                } else {
+                                    // если поле не найдено, покажем общий тост
+                                    toastr.error(`${fieldName}: ${errors[key].join(', ')}`);
+                                }
+                            }
+                        } else {
+                            toastr.error(xhr.responseJSON?.title || xhr.responseText || 'Ошибка сервера');
+                        }
+                    }
+                });
+            });
+        }
+
+        function validateClient(data) {
+            if (data.name.length < 2) {
+                $('#error_Name').text('Имя должно содержать не менее 2 символов');
+                return false;
+            }
+            const phoneRegex = /^(\+375|80)\d{9}$/;
+            if (!phoneRegex.test(data.mobilePhone)) {
+                $('#error_MobilePhone').text('Телефон должен быть в формате +375XXXXXXXXX или 80XXXXXXXXX');
+                return false;
+            }
+            if (data.birthDate) {
+                const date = new Date(data.birthDate);
+                if (date < new Date(1900,0,1) || date > new Date()) {
+                    $('#error_BirthDate').text('Дата рождения должна быть от 1900 года до сегодняшнего дня');
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str).replace(/[&<>]/g, function(m) {
+                if (m === '&') return '&amp;';
+                if (m === '<') return '&lt;';
+                if (m === '>') return '&gt;';
+                return m;
+            });
+        }
+
+        // Динамические обработчики
+        $(document).on('click', '.editBtn', function() {
+            openForm($(this).closest('tr').data('id'));
+        });
+        $(document).on('click', '.deleteBtn', function() {
+            const id = $(this).closest('tr').data('id');
+            if (confirm('Удалить контакт?')) {
+                $.ajax({
+                    url: `/api/contacts/${id}`,
+                    type: 'DELETE',
+                    success: function() {
+                        toastr.success('Контакт удалён');
+                        if ($('#contactsTableBody tr').length === 1 && currentPage > 1) currentPage--;
+                        loadContacts();
+                    },
+                    error: () => toastr.error('Не удалось удалить контакт')
+                });
+            }
+        });
+        $(document).on('click', '.page-link', function(e) {
+            e.preventDefault();
+            let page = $(this).data('page');
+            if (page) { currentPage = page; loadContacts(); }
+        });
+
+        $('#pageSizeSelect').change(function() {
+            pageSize = parseInt($(this).val());
+            currentPage = 1;
+            loadContacts();
+        });
+        let searchTimeout;
+        $('#searchInput').on('input', function() {
+            clearTimeout(searchTimeout);
+            searchTimeout = setTimeout(() => {
+                searchTerm = $(this).val();
+                currentPage = 1;
+                loadContacts();
+            }, 500);
+        });
+        $('#addBtn').click(() => openForm(null));
+
+        loadContacts();
+    </script>
+}
